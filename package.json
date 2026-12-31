@@ -1,0 +1,17 @@
+{
+  "name": "snipboard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite build --watch",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6"
+  },
+  "dependencies": {
+    "@fontsource/nunito": "^6.0.2",
+    "@fontsource/nunito-sans": "^6.0.2"
+  }
+}

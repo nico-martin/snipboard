@@ -1,10 +1,23 @@
-# Snipboard
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/snipboard-icon@dark.png">
+    <img src="assets/brand/snipboard-icon@logo.png" width="300" alt="Snipboard">
+  </picture>
+</h1>
 
-Chrome 114+ extension built with Vite and Manifest V3.
+Drag to copy part of a web page to your clipboard as a PNG. Paste it straight into a message, document, or bug report.
+
+![A chart selected on a dashboard and copied to the clipboard](assets/store/snipboard-promo@marquee.jpg)
+
+## Install
+
+Snipboard is a Chrome 114+ extension built with Vite and Manifest V3.
 
 1. Run `npm ci` and `npm run build` using Node.js 22.12+.
 2. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select `dist/`.
 3. Pin Snipboard from Chrome's Extensions menu.
+
+## Capture an area
 
 Click the toolbar icon, drag across the visible page in any direction, then release. Paste the PNG with **⌘V** or **Ctrl+V**. Press **Escape** or click the icon again to cancel.
 

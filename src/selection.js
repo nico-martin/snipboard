@@ -1,9 +1,9 @@
 // Chrome serializes this function into the tab's isolated world.
-export function selectArea(nunito, nunitoSans) {
+export function selectArea(nunito, nunitoSans, delayed) {
   globalThis.dismissSnipNotice?.()
   if (globalThis.cancelSnip) {
     globalThis.cancelSnip()
-    return
+    if (!delayed) return
   }
 
   // Use bundled fonts even on pages that block external font requests.
@@ -27,6 +27,11 @@ export function selectArea(nunito, nunitoSans) {
   root.innerHTML = `
     <style>
       :host::backdrop { background: transparent; }
+      dialog {
+        all: initial; display: block; position: fixed; inset: 0;
+        cursor: crosshair; user-select: none; touch-action: none; overflow: hidden;
+      }
+      dialog::backdrop { background: transparent; }
       #frame {
         --surface: #fff; --ink: #15171C; --secondary: #53616B; --rule: #DFE5E8;
         --teal: #00796B; --edge: #fff; --key: #F7F9FA;
@@ -78,10 +83,25 @@ export function selectArea(nunito, nunitoSans) {
   const events = new AbortController()
   const options = { capture: true, signal: events.signal }
   let start
+  let timer
+  let frozen
+  let dialog
+
+  function badge(text) {
+    chrome.runtime.sendMessage({ type: 'countdown', text }).catch(() => {})
+  }
+
+  function stopTimer() {
+    if (!timer) return
+    clearInterval(timer)
+    timer = undefined
+    badge('')
+  }
 
   function cancel() {
+    stopTimer()
     events.abort()
-    host.remove()
+    hideOverlay()
     for (const font of fonts) document.fonts.delete(font)
     if (globalThis.cancelSnip === cancel) delete globalThis.cancelSnip
     if (globalThis.dismissSnipNotice === cancel) delete globalThis.dismissSnipNotice
@@ -89,6 +109,8 @@ export function selectArea(nunito, nunitoSans) {
 
   function notify(text, success = false) {
     events.abort()
+    frozen?.remove()
+    frozen = undefined
     box.remove()
     tip.hidden = false
     tip.className = success ? 'success' : 'error'
@@ -107,8 +129,80 @@ export function selectArea(nunito, nunitoSans) {
     setTimeout(cancel, success ? 1500 : 5000)
   }
 
-  document.documentElement.append(host)
-  host.showPopover()
+  function showOverlay() {
+    document.documentElement.append(host)
+    host.showPopover()
+    // A native modal makes even a top-layer popover outside it inert.
+    // Test actual hit targeting so this also covers dialogs inside shadow DOM.
+    if (document.elementFromPoint(innerWidth / 2, innerHeight / 2) !== host) {
+      host.hidePopover()
+      dialog = document.createElement('dialog')
+      dialog.setAttribute('aria-label', 'Select an area to copy')
+      root.append(dialog)
+      dialog.append(root.getElementById('frame'))
+      dialog.addEventListener('cancel', event => {
+        event.preventDefault()
+        cancel()
+      }, options)
+      dialog.showModal()
+    }
+  }
+
+  function hideOverlay() {
+    if (dialog) {
+      // Closing explicitly restores focus to the site's previous dialog.
+      dialog.close()
+      dialog.replaceWith(root.getElementById('frame'))
+      dialog = undefined
+    }
+    host.remove()
+  }
+
+  async function snapshot() {
+    const result = await chrome.runtime.sendMessage({ type: 'capture' })
+    if (result.error) throw new Error(result.error)
+    const blob = await (await fetch(result.image)).blob()
+    return createImageBitmap(blob)
+  }
+
+  async function freeze() {
+    stopTimer()
+    try {
+      const bitmap = await snapshot()
+      if (events.signal.aborted) {
+        bitmap.close()
+        return
+      }
+      frozen = document.createElement('canvas')
+      frozen.width = bitmap.width
+      frozen.height = bitmap.height
+      frozen.style.cssText = 'position:absolute; inset:0; width:100%; height:100%; pointer-events:none'
+      frozen.getContext('bitmaprenderer').transferFromImageBitmap(bitmap)
+      box.before(frozen)
+      tip.querySelector('span').textContent = 'Page frozen · Drag to copy'
+      showOverlay()
+    } catch {
+      if (!events.signal.aborted) notify('Could not freeze the page. Try again.')
+    }
+  }
+
+  async function crop(rect) {
+    const source = frozen ?? await snapshot()
+    try {
+      const scaleX = source.width / rect.viewportWidth
+      const scaleY = source.height / rect.viewportHeight
+      const x = Math.round(rect.left * scaleX)
+      const y = Math.round(rect.top * scaleY)
+      const w = Math.round(rect.right * scaleX) - x
+      const h = Math.round(rect.bottom * scaleY) - y
+      const canvas = new OffscreenCanvas(w, h)
+      canvas.getContext('2d').drawImage(source, x, y, w, h, 0, 0, w, h)
+      return canvas.convertToBlob()
+    } finally {
+      if (source instanceof ImageBitmap) source.close()
+    }
+  }
+
   globalThis.cancelSnip = cancel
   if (!navigator.clipboard?.write) {
     notify('Clipboard access requires a secure page (HTTPS).')
@@ -130,14 +224,25 @@ export function selectArea(nunito, nunitoSans) {
   }
 
   window.addEventListener('keydown', event => {
+    if (!host.isConnected && event.key !== 'Escape') return
     event.preventDefault()
     event.stopImmediatePropagation()
     if (event.key === 'Escape') cancel()
   }, options)
-  for (const type of ['blur', 'resize', 'pointercancel', 'pagehide']) {
+  // Docking DevTools resizes and blurs the page. The idle overlay adapts
+  // automatically, but a drag already in progress may have stale coordinates.
+  for (const type of ['blur', 'resize']) {
+    window.addEventListener(type, event => {
+      if (event.target === window && (start || (frozen && type === 'resize'))) cancel()
+    }, options)
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) cancel()
+  }, options)
+  for (const type of ['pointercancel', 'pagehide']) {
     window.addEventListener(type, cancel, options)
   }
-  window.addEventListener('wheel', event => event.preventDefault(), { ...options, passive: false })
+  host.addEventListener('wheel', event => event.preventDefault(), { ...options, passive: false })
   host.addEventListener('contextmenu', event => {
     event.preventDefault()
     cancel()
@@ -148,7 +253,7 @@ export function selectArea(nunito, nunitoSans) {
     if (event.button !== 0 || start) return
     start = event
     box.classList.add('active')
-    host.setPointerCapture(event.pointerId)
+    ;(dialog ?? host).setPointerCapture(event.pointerId)
     tip.hidden = true
     update(event)
   }, options)
@@ -167,18 +272,29 @@ export function selectArea(nunito, nunitoSans) {
       return
     }
     // Wait for the browser to paint the page without the selection.
-    host.remove()
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    hideOverlay()
+    if (!frozen) {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    }
     if (events.signal.aborted) return
     try {
-      const result = await chrome.runtime.sendMessage({ type: 'capture', rect })
+      const blob = await crop(rect)
       if (events.signal.aborted) return
-      if (result.error) return notify(result.error)
-      const blob = await (await fetch(result.image)).blob()
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
       if (!events.signal.aborted) notify('Screenshot copied', true)
     } catch {
       if (!events.signal.aborted) notify('Could not copy the screenshot. Try again.')
     }
   }, options)
+
+  if (!delayed) return showOverlay()
+
+  // Keep the page untouched until capture so CSS hover and tooltips still work.
+  let remaining = 5
+  badge(String(remaining))
+  timer = setInterval(() => {
+    remaining -= 1
+    if (remaining === 0) freeze()
+    else badge(String(remaining))
+  }, 1000)
 }

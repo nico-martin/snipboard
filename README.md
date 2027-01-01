@@ -13,6 +13,8 @@ Drag to copy part of a web page to your clipboard as a PNG. Paste it straight in
 
 Click the toolbar icon, drag across the visible page in any direction, then release. Paste the PNG with **⌘V** or **Ctrl+V**. Press **Escape** or click the icon again to cancel.
 
+To capture a hover state, right-click the Snipboard icon and choose **Capture in 5 seconds**. Hover over the element while the toolbar badge counts down. When the view freezes, drag over the area you want to copy. Escape cancels the countdown or selection.
+
 Use a secure page (HTTPS or localhost) for clipboard access. Chrome blocks extensions on internal pages and the Chrome Web Store.
 
 Capture and cropping happen locally. The extension requests temporary access to the current tab when clicked and writes the crop to the clipboard. It doesn't save or upload screenshots.
